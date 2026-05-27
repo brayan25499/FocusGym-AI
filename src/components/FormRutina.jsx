@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { supabase } from '../services/supabase'
 import { Dumbbell, Hash, Target, PlusCircle, Loader2 } from 'lucide-react'
 
-export default function FormRutina({ onRutinaAgregada, setNotification }) {
+export default function FormRutina({ onRutinaAgregada, setNotification, session }) {
   const [ejercicio, setEjercicio] = useState('')
   const [series, setSeries] = useState('')
   const [repeticiones, setRepeticiones] = useState('')
@@ -23,19 +23,38 @@ export default function FormRutina({ onRutinaAgregada, setNotification }) {
     setCargando(true)
 
     try {
-      const { data, error } = await supabase
+      const routineObj = {
+        ejercicio: ejercicio.trim(),
+        series: parseInt(series),
+        repeticiones: parseInt(repeticiones),
+        objetivo: objetivo.trim()
+      }
+
+      // Attach user ID from active session
+      if (session?.user?.id) {
+        routineObj.user_id = session.user.id
+      }
+
+      let { data, error } = await supabase
         .from('rutinas')
-        .insert([
-          {
-            ejercicio: ejercicio.trim(),
-            series: parseInt(series),
-            repeticiones: parseInt(repeticiones),
-            objetivo: objetivo.trim()
-          }
-        ])
+        .insert([routineObj])
         .select()
 
-      if (error) throw error
+      // Fallback: If user_id column doesn't exist yet, insert without it
+      if (error && (error.code === 'PGRST100' || error.message?.includes('column "user_id"'))) {
+        console.warn('user_id column not found in database. Retrying insertion without user_id.')
+        delete routineObj.user_id
+        
+        const response = await supabase
+          .from('rutinas')
+          .insert([routineObj])
+          .select()
+          
+        if (response.error) throw response.error
+        data = response.data
+      } else if (error) {
+        throw error
+      }
 
       setNotification({
         type: 'success',
@@ -49,7 +68,7 @@ export default function FormRutina({ onRutinaAgregada, setNotification }) {
       setObjetivo('')
 
       // Notify parent to refresh the list
-      if (onRutinaAgregada) {
+      if (onRutinaAgregada && data && data.length > 0) {
         onRutinaAgregada(data[0])
       }
     } catch (error) {
@@ -62,6 +81,7 @@ export default function FormRutina({ onRutinaAgregada, setNotification }) {
       setCargando(false)
     }
   }
+
 
   return (
     <div className="glass-card">
